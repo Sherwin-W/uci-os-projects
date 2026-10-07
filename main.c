@@ -10,6 +10,7 @@
 #include "jitc.h"
 #include "parser.h"
 #include "system.h"
+#include <math.h>
 
 /* export LD_LIBRARY_PATH=. */
 
@@ -66,12 +67,18 @@ reflect(const struct parser_dag *dag, FILE *file)
 	}
 }
 
+double sigmoid(double x)
+{
+	return 1.0 / (1.0 + exp(-x));
+}
+
 static void
 generate(const struct parser_dag *dag, FILE *file)
 {
+	fprintf(file, "double sigmoid(double);\n");
 	fprintf(file, "double evaluate(void) {\n");
 	reflect(dag, file);
-	fprintf(file, "return t%d;\n}\n", dag->id);
+	fprintf(file, "return sigmoid(t%d);\n}\n", dag->id);
 }
 
 typedef double (*evaluate_t)(void);

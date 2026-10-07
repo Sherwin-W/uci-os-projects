@@ -35,20 +35,35 @@ struct jitc {
 int
 jitc_compile(const char *input, const char *output)
 {
-    char *arguments[7];
+    char *arguments[9];
+    int idx;
     pid_t child_pid;
     pid_t wait_result;
     int status;
     int compiler_exit_code;
 
-    /* Arguments for: gcc -shared -fpic -o output input */
-    arguments[0] = "gcc";
-    arguments[1] = "-shared";
-    arguments[2] = "-fpic";
-    arguments[3] = "-o";
-    arguments[4] = (char *)output;
-    arguments[5] = (char *)input;
-    arguments[6] = NULL;
+    /* Arguments for: gcc -shared -fpic -o output input
+     *
+     * The generated module calls sigmoid(), which is defined back in the
+     * main program, not in this module. That leaves an undefined symbol
+     * at link time, which is expected: it gets resolved against the
+     * main program's symbol table when the module is dlopen()'d. On
+     * macOS the linker refuses undefined symbols unless told otherwise;
+     * on Linux, undefined symbols in a shared object are allowed by
+     * default, so no extra flag is needed there.
+     */
+    idx = 0;
+    arguments[idx++] = "gcc";
+    arguments[idx++] = "-shared";
+    arguments[idx++] = "-fpic";
+#ifdef __APPLE__
+    arguments[idx++] = "-undefined";
+    arguments[idx++] = "dynamic_lookup";
+#endif
+    arguments[idx++] = "-o";
+    arguments[idx++] = (char *)output;
+    arguments[idx++] = (char *)input;
+    arguments[idx++] = NULL;
 
     child_pid = fork();
 
