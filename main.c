@@ -73,12 +73,23 @@ double sigmoid(double x)
 }
 
 static void
-generate(const struct parser_dag *dag, FILE *file)
+generate(const struct parser_dag *dag, FILE *file, int use_sigmoid)
 {
-	fprintf(file, "double sigmoid(double);\n");
+	if (use_sigmoid) {
+			fprintf(file, "double sigmoid(double);\n");
+	}
+
 	fprintf(file, "double evaluate(void) {\n");
 	reflect(dag, file);
-	fprintf(file, "return sigmoid(t%d);\n}\n", dag->id);
+
+	if (use_sigmoid) {
+			fprintf(file, "return sigmoid(t%d);\n", dag->id);
+	}
+	else {
+			fprintf(file, "return t%d;\n", dag->id);
+	}
+
+	fprintf(file, "}\n");
 }
 
 typedef double (*evaluate_t)(void);
@@ -92,17 +103,28 @@ main(int argc, char *argv[])
 	struct jitc *jitc;
 	evaluate_t fnc;
 	FILE *file;
+	int use_sigmoid;
+	const char *expression;
 
 	/* usage */
 
-	if (2 != argc) {
-		printf("usage: %s expression\n", argv[0]);
-		return -1;
+	use_sigmoid = 0;
+
+	if (argc == 2) {
+			expression = argv[1];
+	}
+	else if (argc == 3 && strcmp(argv[1], "--sigmoid") == 0) {
+			use_sigmoid = 1;
+			expression = argv[2];
+	}
+	else {
+			printf("usage: %s [--sigmoid] expression\n", argv[0]);
+			return -1;
 	}
 
 	/* parse */
 
-	if (!(parser = parser_open(argv[1]))) {
+	if (!(parser = parser_open(expression))) {
 		TRACE(0);
 		return -1;
 	}
@@ -113,7 +135,7 @@ main(int argc, char *argv[])
 		TRACE("fopen()");
 		return -1;
 	}
-	generate(parser_dag(parser), file);
+	generate(parser_dag(parser), file, use_sigmoid);
 	parser_close(parser);
 	fclose(file);
 
