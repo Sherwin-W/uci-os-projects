@@ -7,18 +7,197 @@
  * scheduler.c
  */
 
-#undef _FORTIFY_SOURCE
+ #undef _FORTIFY_SOURCE
 
-#include <unistd.h>
-#include <signal.h>
-#include <setjmp.h>
-#include "system.h"
-#include "scheduler.h"
-
-/**
- * Needs:
- *   setjmp()
- *   longjmp()
- */
-
-/* research the above Needed API and design accordingly */
+ #include <unistd.h>
+ #include <signal.h>
+ #include <setjmp.h>
+ #include "system.h"
+ #include "scheduler.h"
+ 
+ /**
+  * Needs:
+  *   setjmp()
+  *   longjmp()
+  */
+ 
+ /* Cooperative scheduler implementation. */
+ 
+ #define STACK_SIZE (1024 * 1024)
+ #define STACK_ALIGNMENT 16
+ 
+ enum thread_state {
+     THREAD_NEW,
+     THREAD_READY,
+     THREAD_RUNNING,
+     THREAD_FINISHED
+ };
+ 
+ struct thread {
+     scheduler_fnc_t function;
+     void *argument;
+     void *stack_memory;
+     void *stack_top;
+     jmp_buf context;
+     enum thread_state state;
+     struct thread *next;
+ };
+ 
+ static struct thread *queue_head = NULL;
+ static struct thread *queue_tail = NULL;
+ static struct thread *current_thread = NULL;
+ static jmp_buf scheduler_context;
+ static int scheduler_running = 0;
+ 
+ /*
+  * This helper starts a function on a fresh stack. It never returns.
+  * setjmp/longjmp handle later switches, but cannot create the first stack.
+  * Keep the assembly in a separate function so the compiler never has to
+  * handle a changed stack pointer inside an ordinary C function.
+  */
+  extern void scheduler_start_stack(void *stack_top, void (*entry)(void));
+ 
+  /* Apple Silicon Macs: start the entry function on the new stack. */
+  __asm__(
+      ".text\n"
+      ".p2align 2\n"
+      ".globl _scheduler_start_stack\n"
+      "_scheduler_start_stack:\n"
+      "mov sp, x0\n"
+      "mov x29, #0\n"
+      "blr x1\n"
+      "brk #0\n"
+  );
+ 
+ /* Put a thread at the back of the ready queue. */
+ static void
+ queue_add(struct thread *thread)
+ {
+     thread->next = NULL;
+ 
+     if (queue_tail == NULL) {
+         queue_head = thread;
+     } else {
+         queue_tail->next = thread;
+     }
+ 
+     queue_tail = thread;
+ }
+ 
+ /* Take the first thread out of the ready queue. */
+ static struct thread *
+ queue_take(void)
+ {
+     struct thread *thread;
+ 
+     thread = queue_head;
+     queue_head = thread->next;
+ 
+     if (queue_head == NULL) {
+         queue_tail = NULL;
+     }
+ 
+     thread->next = NULL;
+     return thread;
+ }
+ 
+ /* Run the user's function, then tell the scheduler that it finished. */
+ static void
+ thread_entry(void)
+ {
+     current_thread->function(current_thread->argument);
+     current_thread->state = THREAD_FINISHED;
+     longjmp(scheduler_context, 1);
+ }
+ 
+ int
+ scheduler_create(scheduler_fnc_t function, void *argument)
+ {
+     struct thread *thread;
+     void *aligned_stack;
+ 
+     if (function == NULL) {
+         TRACE("thread function is NULL");
+         return -1;
+     }
+ 
+     thread = malloc(sizeof(struct thread));
+     if (thread == NULL) {
+         TRACE("could not allocate thread record");
+         return -1;
+     }
+ 
+     /* Extra bytes let us round the starting address up to a multiple of 16. */
+     thread->stack_memory = malloc(STACK_SIZE + STACK_ALIGNMENT);
+     if (thread->stack_memory == NULL) {
+         TRACE("could not allocate thread stack");
+         free(thread);
+         return -1;
+     }
+ 
+     aligned_stack = memory_align(thread->stack_memory, STACK_ALIGNMENT);
+     thread->stack_top = (char *)aligned_stack + STACK_SIZE;
+     thread->function = function;
+     thread->argument = argument;
+     thread->state = THREAD_NEW;
+     thread->next = NULL;
+ 
+     queue_add(thread);
+     return 0;
+ }
+ 
+ void
+ scheduler_execute(void)
+ {
+     /* The public API does not allow a nested call to execute(). */
+     if (scheduler_running != 0) {
+         TRACE("scheduler is already running");
+         return;
+     }
+ 
+     scheduler_running = 1;
+ 
+     while (queue_head != NULL) {
+         current_thread = queue_take();
+ 
+         /* 0 means save now; 1 means a thread jumped back here. */
+         if (setjmp(scheduler_context) == 0) {
+             if (current_thread->state == THREAD_NEW) {
+                 current_thread->state = THREAD_RUNNING;
+                 scheduler_start_stack(current_thread->stack_top, thread_entry);
+             } else {
+                 current_thread->state = THREAD_RUNNING;
+                 longjmp(current_thread->context, 1);
+             }
+         }
+ 
+         /* We are back on the scheduler's stack, so cleanup is safe now. */
+         if (current_thread->state == THREAD_FINISHED) {
+             free(current_thread->stack_memory);
+             free(current_thread);
+         } else {
+             queue_add(current_thread);
+         }
+ 
+         current_thread = NULL;
+     }
+ 
+     scheduler_running = 0;
+ }
+ 
+ void
+ scheduler_yield(void)
+ {
+     if (current_thread == NULL) {
+         TRACE("yield must be called from a running thread");
+         return;
+     }
+ 
+     if (setjmp(current_thread->context) == 0) {
+         current_thread->state = THREAD_READY;
+         longjmp(scheduler_context, 1);
+     }
+ 
+     /* When this thread is selected again, setjmp returns 1 and we return. */
+ }
+ 
