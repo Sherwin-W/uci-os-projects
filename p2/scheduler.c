@@ -39,13 +39,13 @@
  };
  
  struct thread {
-     scheduler_fnc_t function;
-     void *argument;
-     void *stack_memory;
-     void *stack_top;
-     sigjmp_buf context;
-     enum thread_state state;
-     struct thread *next;
+     scheduler_fnc_t function; // address of _thread_
+     void *argument; // points to "hello"
+     void *stack_memory; // address returned by malloc()
+     void *stack_top; // address where stack starts being used
+     sigjmp_buf context; // saved execution state after it pauses
+     enum thread_state state; // whether it started paused or finished
+     struct thread *next; //next thread in the waiting queue
  };
  
  static struct thread *queue_head = NULL;
