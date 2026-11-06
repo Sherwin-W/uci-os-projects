@@ -133,6 +133,77 @@ update(struct avl *avl, struct node *root, const char *item)
 	return root;
 }
 
+static struct node *
+rebalance(struct node *node)
+{
+	node->depth = depth(node->left, node->right);
+	if (1 < balance(node)) {
+		if (0 > balance(node->left)) {
+			return rotate_left_right(node);
+		}
+		return rotate_right(node);
+	}
+	if (-1 > balance(node)) {
+		if (0 < balance(node->right)) {
+			return rotate_right_left(node);
+		}
+		return rotate_left(node);
+	}
+	return node;
+}
+
+/* Detaches the leftmost node of a subtree into *min (not freed). */
+static struct node *
+detach_min(struct node *node, struct node **min)
+{
+	if (!node->left) {
+		*min = node;
+		return node->right;
+	}
+	node->left = detach_min(node->left, min);
+	return rebalance(node);
+}
+
+/* Removes one occurrence of item; sets *found if item was present. */
+static struct node *
+erase(struct avl *avl, struct node *root, const char *item, int *found)
+{
+	struct node *min, *child;
+	int d;
+
+	if (!root) {
+		return NULL;
+	}
+	if ((d = strcmp(item, root->item))) {
+		if (0 > d) {
+			root->left = erase(avl, root->left, item, found);
+		}
+		else {
+			root->right = erase(avl, root->right, item, found);
+		}
+		return rebalance(root);
+	}
+	*found = 1;
+	--avl->state->items;
+	if (1 < root->count) {
+		--root->count;
+		return root;
+	}
+	--avl->state->unique;
+	if (root->left && root->right) {
+		root->right = detach_min(root->right, &min);
+		min->left = root->left;
+		min->right = root->right;
+		child = min;
+	}
+	else {
+		child = root->left ? root->left : root->right;
+	}
+	scm_free(avl->scm, (void *)root->item);
+	scm_free(avl->scm, root);
+	return child ? rebalance(child) : NULL;
+}
+
 static void
 traverse(struct node *node, avl_fnc_t fnc, void *arg)
 {
@@ -200,6 +271,18 @@ avl_insert(struct avl *avl, const char *item)
 	}
 	avl->state->root = root;
 	return 0;
+}
+
+int
+avl_remove(struct avl *avl, const char *item)
+{
+	int found = 0;
+
+	assert( avl );
+	assert( safe_strlen(item) );
+
+	avl->state->root = erase(avl, avl->state->root, item, &found);
+	return found ? 0 : -1;
 }
 
 uint64_t

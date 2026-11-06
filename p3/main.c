@@ -29,7 +29,16 @@ static int
 insert(struct avl *avl, const char *s)
 {
 	if (avl_insert(avl, s)) {
-		printf("error: failed to insert '%s'", s);
+		printf("error: failed to insert '%s'\n", s);
+	}
+	return 0;
+}
+
+static int
+rm(struct avl *avl, const char *s)
+{
+	if (avl_remove(avl, s)) {
+		printf("'%s' does not exist\n", s);
 	}
 	return 0;
 }
@@ -106,6 +115,7 @@ help(struct avl *avl, const char *s)
 	       "  load pathname : load words from file @ 'pathname'\n"
 	       "  insert word   : insert 'word'\n"
 	       "  exists word   : check if 'word' exists\n"
+	       "  remove word   : remove one occurrence of 'word'\n"
 	       "\n");
 	return 0;
 }
@@ -133,7 +143,8 @@ shell_fnc(void *arg, const char *s)
 		{ 0, "list", list },
 		{ 1, "load", load },
 		{ 1, "insert", insert },
-		{ 1, "exists", exists }
+		{ 1, "exists", exists },
+		{ 1, "remove", rm }
 	};
 	struct avl *avl;
 	uint64_t i;

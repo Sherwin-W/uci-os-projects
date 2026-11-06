@@ -22,6 +22,9 @@ void avl_close(struct avl *avl);
 
 int avl_insert(struct avl *avl, const char *item);
 
+/* Removes one occurrence of item; returns 0 on success, -1 if not found. */
+int avl_remove(struct avl *avl, const char *item);
+
 uint64_t avl_exists(const struct avl *avl, const char *item);
 
 void avl_traverse(const struct avl *avl, avl_fnc_t fnc, void *arg);
