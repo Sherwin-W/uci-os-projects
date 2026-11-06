@@ -90,7 +90,7 @@
 		 return NULL;
 	 }
  
-	 /* 1. Open (or create) the backing file. */
+	 /* 1. Open (or create) the backing file. Check for reading and writing and creates if file does not exist. */
 	 scm->fd = open(pathname, O_RDWR | O_CREAT, 0600);
 	 if (scm->fd < 0) {
 		 TRACE("open()");
@@ -98,7 +98,7 @@
 		 return NULL;
 	 }
  
-	 /* 2. It must be a regular file, not a directory or device. */
+	 /* 2. It must be a regular file, not a directory or device. fstat gets file info*/
 	 if (fstat(scm->fd, &status) || !S_ISREG(status.st_mode)) {
 		 TRACE("backing storage must be a regular file");
 		 goto fail;
@@ -293,4 +293,4 @@
 	 return scm->first + 1;
  }
 
- 
+
