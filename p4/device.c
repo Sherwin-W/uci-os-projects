@@ -13,10 +13,22 @@
 #include <sys/types.h>
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <linux/fs.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include "device.h"
+
+/**
+ * Portability: the project targets Linux (O_DIRECT, BLK* ioctls).  On macOS
+ * the equivalents are fcntl(F_NOCACHE) and the DKIOC* ioctls, so a regular
+ * file can be used for development on a Mac.
+ */
+
+#ifdef __APPLE__
+#include <sys/disk.h>
+#define O_DIRECT 0
+#else
+#include <linux/fs.h>
+#endif
 
 /**
  * Needs:
@@ -53,11 +65,22 @@ geometry(struct device *device)
 		u32 = st.st_blksize;
 	}
 	else if (S_ISBLK(st.st_mode)) {
+#ifdef __APPLE__
+		uint64_t count = 0;
+
+		if (ioctl(device->fd, DKIOCGETBLOCKCOUNT, &count) ||
+		    ioctl(device->fd, DKIOCGETBLOCKSIZE, &u32)) {
+			TRACE("ioctl()");
+			return -1;
+		}
+		u64 = count * u32;
+#else
 		if (ioctl(device->fd, BLKGETSIZE64, &u64) ||
 		    ioctl(device->fd, BLKSSZGET, &u32)) {
 			TRACE("ioctl()");
 			return -1;
 		}
+#endif
 	}
 	else {
 		TRACE("device not supported");
@@ -94,6 +117,13 @@ device_open(const char *pathname)
 		TRACE("open()");
 		return NULL;
 	}
+#ifdef __APPLE__
+	if (fcntl(device->fd, F_NOCACHE, 1)) { /* bypass the buffer cache */
+		device_close(device);
+		TRACE("fcntl()");
+		return NULL;
+	}
+#endif
 	if (geometry(device)) {
 		device_close(device);
 		TRACE(0);

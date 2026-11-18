@@ -18,15 +18,15 @@
  
  /**
 	* Needs:
-	*   fstat()
-	*   S_ISREG()
-	*   open()
-	*   close()
+	*   fstat() fills status with file info, returns 0 on success
+	*   S_ISREG() is a macro that checks the bits in st_mode and is true for regular file
+	*   open() returns a file descriptor which later calls refer to fd
+	*   close() releases fd
 	*   sbrk()
-	*   mmap()
-	*   munmap()
-	*   msync()
-	*   ftruncate()
+	*   mmap() makes file appear as memory
+	*   munmap() removes mapping
+	*   msync() forces changed memory to be written to disk
+	*   ftruncate() sets file size
 	*
 	* sbrk() is not used: we map the file at a fixed address instead,
 	* far away from the heap, so the two never collide.
@@ -195,6 +195,7 @@
 	 for (block = scm->first; (char *)block < scm->end;
 				block = next_block(block)) {
 		 if (!block->free || block->size < n) {
+			/* Skip */
 			 continue;
 		 }
 		 /* If the leftover can hold a block header plus at least
@@ -264,6 +265,7 @@
  }
  
  size_t
+ /* running total of used payload bytes */
  scm_utilized(const struct scm *scm)
  {
 	 if (!scm) {
@@ -273,6 +275,7 @@
  }
  
  size_t
+ /* first payload to end of strip */
  scm_capacity(const struct scm *scm)
  {
 	 if (!scm) {
@@ -283,6 +286,7 @@
  }
  
  void *
+ /* where avl lives */
  scm_mbase(struct scm *scm)
  {
 	 if (!scm) {
