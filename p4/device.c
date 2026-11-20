@@ -49,6 +49,7 @@ struct device {
 };
 
 static int
+/* Finds the device’s size and block size, rounds the size down to a whole number of blocks, and stores both in the struct. */
 geometry(struct device *device)
 {
 	struct stat st;

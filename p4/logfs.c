@@ -14,6 +14,15 @@
 #define WCACHE_BLOCKS 32
 #define RCACHE_BLOCKS 256
 
+#define SUPER_MAGIC "LOGFS001" /* 8 bytes, identifies a formatted device */
+
+/* on-device superblock (stored in block 0, rest of the block is zero) */
+
+struct super {
+	char magic[8];
+	uint64_t tail;                    /* log length in bytes */
+};
+
 /**
  * Needs:
  *   pthread_create()
@@ -31,8 +40,12 @@
 /**
  * Design overview
  * ---------------
- * The log is one ever-growing byte stream starting at device offset 0.
- * Two counters describe it (all offsets are log offsets):
+ * Device layout: block 0 is a superblock (magic + log length), written on
+ * close and read on open so the log survives across runs.  Log offset X is
+ * stored at device offset (block + X).
+ *
+ * The log is one ever-growing byte stream.  Two counters describe it (all
+ * offsets below are log offsets):
  *
  *   0                    flushed                  tail
  *   |<-- on the device -->|<-- only in wbuf ------>|
@@ -112,7 +125,7 @@ flusher(void *arg)
 		pthread_mutex_unlock(&logfs->mutex);
 		rc = device_write(logfs->device,
 				  logfs->wbuf + (logfs->flushed % logfs->ring),
-				  logfs->flushed,
+				  logfs->block + logfs->flushed,
 				  logfs->block);
 		pthread_mutex_lock(&logfs->mutex);
 		if (rc) {
@@ -127,6 +140,79 @@ flusher(void *arg)
 	pthread_cond_signal(&logfs->space); /* never leave an appender asleep */
 	pthread_mutex_unlock(&logfs->mutex);
 	return NULL;
+}
+
+/**
+ * Restores the log state saved by a previous logfs_close().  A device with
+ * no valid superblock is treated as an empty (fresh) log.  If the saved log
+ * ends mid-block, that partial block is reloaded into the write ring so new
+ * appends continue exactly where the old log stopped.
+ */
+static int
+restore(struct logfs *logfs)
+{
+	struct super super;
+
+	if (device_size(logfs->device) < (2 * logfs->block)) {
+		TRACE("device too small");
+		return -1;
+	}
+	if (device_read(logfs->device, logfs->rbuf, 0, logfs->block)) {
+		TRACE(0);
+		return -1;
+	}
+	memcpy(&super, logfs->rbuf, sizeof (super));
+	if (memcmp(super.magic, SUPER_MAGIC, sizeof (super.magic))) {
+		return 0; /* unformatted: start with an empty log */
+	}
+	if (super.tail > (device_size(logfs->device) - logfs->block)) {
+		TRACE("corrupt superblock");
+		return -1;
+	}
+	logfs->tail = super.tail;
+	logfs->flushed = super.tail - (super.tail % logfs->block);
+	if (logfs->tail != logfs->flushed) {
+		if (device_read(logfs->device,
+				logfs->wbuf + (logfs->flushed % logfs->ring),
+				logfs->block + logfs->flushed,
+				logfs->block)) {
+			TRACE(0);
+			return -1;
+		}
+	}
+	return 0;
+}
+
+int
+logfs_format(const char *pathname)
+{
+	struct device *device;
+	void *raw, *buf;
+	size_t align;
+	int rc;
+
+	assert( safe_strlen(pathname) );
+
+	if (!(device = device_open(pathname))) {
+		TRACE(0);
+		return -1;
+	}
+	align = MAX(page_size(), (size_t)device_block(device));
+	if (!(raw = malloc((size_t)device_block(device) + align))) {
+		device_close(device);
+		TRACE("out of memory");
+		return -1;
+	}
+	buf = memory_align(raw, align);
+	memset(buf, 0, (size_t)device_block(device));
+	rc = device_write(device, buf, 0, device_block(device));
+	FREE(raw);
+	device_close(device);
+	if (rc) {
+		TRACE(0);
+		return -1;
+	}
+	return 0;
 }
 
 struct logfs *
@@ -162,6 +248,11 @@ logfs_open(const char *pathname)
 	}
 	logfs->wbuf = (char *)memory_align(logfs->wraw, align);
 	logfs->rbuf = (char *)memory_align(logfs->rraw, align);
+	if (restore(logfs)) {
+		logfs_close(logfs);
+		TRACE(0);
+		return NULL;
+	}
 
 	/* synchronization and the flusher thread */
 
@@ -192,6 +283,7 @@ logfs_open(const char *pathname)
 void
 logfs_close(struct logfs *logfs)
 {
+	struct super super;
 	uint64_t used;
 
 	if (logfs) {
@@ -216,7 +308,23 @@ logfs_close(struct logfs *logfs)
 				if (device_write(logfs->device,
 						 logfs->wbuf +
 						 (logfs->flushed % logfs->ring),
-						 logfs->flushed,
+						 logfs->block + logfs->flushed,
+						 logfs->block)) {
+					TRACE(0);
+					logfs->error = 1;
+				}
+			}
+
+			/* save the log length last, once all data is on disk */
+
+			if (!logfs->error) {
+				memset(logfs->rbuf, 0, (size_t)logfs->block);
+				memcpy(super.magic, SUPER_MAGIC, sizeof (super.magic));
+				super.tail = logfs->tail;
+				memcpy(logfs->rbuf, &super, sizeof (super));
+				if (device_write(logfs->device,
+						 logfs->rbuf,
+						 0,
 						 logfs->block)) {
 					TRACE(0);
 				}
@@ -266,7 +374,7 @@ logfs_read(struct logfs *logfs, void *buf, uint64_t off, size_t len)
 			if (!logfs->rvalid[slot] || (logfs->rtag[slot] != b)) {
 				if (device_read(logfs->device,
 						logfs->rbuf + slot * logfs->block,
-						b * logfs->block,
+						logfs->block + b * logfs->block,
 						logfs->block)) {
 					pthread_mutex_unlock(&logfs->mutex);
 					TRACE(0);
@@ -304,7 +412,7 @@ logfs_append(struct logfs *logfs, const void *buf, uint64_t len)
 
 	end = logfs->tail + len;
 	end = (end + logfs->block - 1) / logfs->block * logfs->block;
-	if (end > device_size(logfs->device)) {
+	if ((end + logfs->block) > device_size(logfs->device)) {
 		pthread_mutex_unlock(&logfs->mutex);
 		TRACE("device full");
 		return -1;
@@ -339,4 +447,17 @@ logfs_append(struct logfs *logfs, const void *buf, uint64_t len)
 	}
 	pthread_mutex_unlock(&logfs->mutex);
 	return 0;
+}
+
+uint64_t
+logfs_size(struct logfs *logfs)
+{
+	uint64_t size;
+
+	assert( logfs );
+
+	pthread_mutex_lock(&logfs->mutex);
+	size = logfs->tail;
+	pthread_mutex_unlock(&logfs->mutex);
+	return size;
 }

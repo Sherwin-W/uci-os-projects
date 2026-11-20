@@ -32,4 +32,25 @@ int kvraw_append(struct kvraw *kvraw,
 		 uint64_t val_len,
 		 uint64_t *off);
 
+/**
+ * Returns the number of bytes in the log.  Zero means a fresh log, a
+ * nonzero value means the state was restored from a previous run.
+ */
+
+uint64_t kvraw_size(const struct kvraw *kvraw);
+
+/**
+ * Advances *off from the start of one record to the start of the record
+ * that follows it.  Walking from offset 0 until kvraw_size() visits every
+ * record in the order it was appended.
+ */
+
+int kvraw_next(struct kvraw *kvraw, uint64_t *off);
+
+/**
+ * Erases saved state on the device so the next kvraw_open() starts fresh.
+ */
+
+int kvraw_format(const char *pathname);
+
 #endif /* _KVRAW_H_ */

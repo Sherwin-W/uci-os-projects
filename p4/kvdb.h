@@ -17,7 +17,21 @@
 
 struct kvdb;
 
+/**
+ * Opens the database stored on the block device.  If the device holds the
+ * state saved by a previous kvdb_close(), that state (all keys, values,
+ * kvdb_size() and kvdb_waste()) is restored; otherwise the database is empty.
+ */
+
 struct kvdb *kvdb_open(const char *pathname);
+
+/**
+ * Erases the saved state so the next kvdb_open() returns an empty database.
+ *
+ * return: 0 on success, otherwise error
+ */
+
+int kvdb_format(const char *pathname);
 
 void kvdb_close(struct kvdb *kvdb);
 

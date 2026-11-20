@@ -54,6 +54,7 @@ struct kvraw *
 kvraw_open(const char *pathname)
 {
 	struct kvraw *kvraw;
+	struct meta meta;
 	uint64_t off;
 
 	assert( safe_strlen(pathname) );
@@ -68,6 +69,20 @@ kvraw_open(const char *pathname)
 		TRACE(0);
 		return NULL;
 	}
+
+	/* restored log: continue after the old data, sentinel already there */
+
+	if ((kvraw->size = logfs_size(kvraw->logfs))) {
+		if (read_meta(kvraw, 0, &meta)) {
+			kvraw_close(kvraw);
+			TRACE(0);
+			return NULL;
+		}
+		return kvraw;
+	}
+
+	/* fresh log: the sentinel makes offset 0 mean "no record" */
+
 	off = 0;
 	if (kvraw_append(kvraw, "", 1, "", 1, &off)) {
 		kvraw_close(kvraw);
@@ -152,4 +167,33 @@ kvraw_append(struct kvraw *kvraw,
 	kvraw->size += META_LEN + meta.key_len + meta.val_len;
 	(*off) = off_;
 	return 0;
+}
+
+uint64_t
+kvraw_size(const struct kvraw *kvraw)
+{
+	assert( kvraw );
+
+	return kvraw->size;
+}
+
+int
+kvraw_next(struct kvraw *kvraw, uint64_t *off)
+{
+	struct meta meta;
+
+	assert( kvraw && off );
+
+	if (read_meta(kvraw, (*off), &meta)) {
+		TRACE(0);
+		return -1;
+	}
+	(*off) += META_LEN + meta.key_len + meta.val_len;
+	return 0;
+}
+
+int
+kvraw_format(const char *pathname)
+{
+	return logfs_format(pathname);
 }

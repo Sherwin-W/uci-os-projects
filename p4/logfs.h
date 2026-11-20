@@ -16,7 +16,8 @@ struct logfs;
 
 /**
  * Opens the block device specified in pathname for buffered I/O using an
- * append only log structure.
+ * append only log structure.  If the device holds a log saved by a previous
+ * logfs_close(), that log is restored and appending continues after it.
  *
  * pathname: the pathname of the block device
  *
@@ -59,5 +60,25 @@ int logfs_read(struct logfs *logfs, void *buf, uint64_t off, size_t len);
  */
 
 int logfs_append(struct logfs *logfs, const void *buf, uint64_t len);
+
+/**
+ * Returns the current length of the log in bytes.  A freshly formatted log
+ * has length 0; a log restored from a previous run has its old length.
+ *
+ * logfs: an opaque handle previously obtained by calling logfs_open()
+ */
+
+uint64_t logfs_size(struct logfs *logfs);
+
+/**
+ * Erases the saved state on the device so the next logfs_open() starts with
+ * an empty log.  Must not be called while the device is open elsewhere.
+ *
+ * pathname: the pathname of the block device
+ *
+ * return: 0 on success, otherwise error
+ */
+
+int logfs_format(const char *pathname);
 
 #endif /* _LOGFS_H_ */

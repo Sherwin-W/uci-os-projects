@@ -202,6 +202,74 @@ mutate(struct kvdb *kvdb,
 	return 0;
 }
 
+/**
+ * Rebuilds the in-memory index, size and waste from a restored log by
+ * replaying every record in append order, applying the same bookkeeping
+ * rules as mutate().  Only the log is persisted; everything else is derived.
+ */
+static int
+rebuild(struct kvdb *kvdb)
+{
+	uint64_t i, off, next, prev, key_len, val_len, val_len_, *ref;
+	int rc;
+	void *key;
+
+	if (!(key = malloc(KVDB_MAX_KEY_LEN))) {
+		TRACE("out of memory");
+		return -1;
+	}
+	off = 0;
+	if (kvraw_next(kvdb->kvraw, &off)) { /* skip the sentinel record */
+		FREE(key);
+		TRACE(0);
+		return -1;
+	}
+	rc = 0;
+	while (!rc && (off < kvraw_size(kvdb->kvraw))) {
+
+		/* read this record's key and value length (not the value) */
+
+		i = off;
+		key_len = KVDB_MAX_KEY_LEN;
+		val_len = 0;
+		next = off;
+		if (kvraw_lookup(kvdb->kvraw, key, &key_len, 0, &val_len, &i) ||
+		    kvraw_next(kvdb->kvraw, &next)) {
+			rc = -1;
+			break;
+		}
+
+		/* is the key live (not removed) before this record ? */
+
+		if (!(ref = index_update(kvdb->index, key, key_len))) {
+			rc = -1;
+			break;
+		}
+		prev = (*ref);
+		val_len_ = 0;
+		if (chain_lookup(kvdb, key, key_len, 0, &val_len_, &prev)) {
+			rc = -1;
+			break;
+		}
+		if (prev && val_len_) { /* live */
+			if (!val_len) {
+				--kvdb->size;
+			}
+			++kvdb->waste;
+		}
+		else if (val_len) {
+			++kvdb->size;
+		}
+		(*ref) = off;
+		off = next;
+	}
+	FREE(key);
+	if (rc) {
+		TRACE(0);
+	}
+	return rc;
+}
+
 struct kvdb *
 kvdb_open(const char *pathname)
 {
@@ -220,7 +288,20 @@ kvdb_open(const char *pathname)
 		TRACE(0);
 		return NULL;
 	}
+	if (rebuild(kvdb)) { /* no-op on a fresh log */
+		kvdb_close(kvdb);
+		TRACE(0);
+		return NULL;
+	}
 	return kvdb;
+}
+
+int
+kvdb_format(const char *pathname)
+{
+	assert( safe_strlen(pathname) );
+
+	return kvraw_format(pathname);
 }
 
 void
